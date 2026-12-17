@@ -1,0 +1,35 @@
+services:
+  demo-app:
+    build: ./demo_app
+    ports: ["8000:8000"]
+
+  loadgen:  # steady ~5 req/s so there is always traffic to measure
+    image: curlimages/curl:8.11.1
+    entrypoint: ["sh", "-c", "while true; do curl -s -o /dev/null http://demo-app:8000/api/orders; sleep 0.2; done"]
+    depends_on: [demo-app]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes: ["./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+  loki:
+    image: grafana/loki:3.5.3
+    ports: ["3100:3100"]
+
+  alloy:
+    image: grafana/alloy:v1.10.0
+    command: ["run", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./infra/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:  # local only: anonymous admin, no login
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes: ["./infra/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro"]
+    ports: ["3000:3000"]
