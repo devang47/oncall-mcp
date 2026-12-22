@@ -39,13 +39,13 @@ REQS = "http_requests_total"
 LATENCY = "http_request_duration_seconds_bucket"
 
 # Bounded repeats throughout: unbounded ones take seconds (O(n^2)) on one long unbroken log line.
-# Masks too much rather than too little ("tokens: 500" is hit as well).
+# Masks too much rather than too little ("tokens: 500" is hit as well). "[" covers header dumps: {"X-Api-Key": ["…"]}.
 SECRETS = [
-    (re.compile(r"://[^\s/:@]{0,64}:[^\s/@]{1,256}@"), "://[REDACTED]@"),
-    (re.compile(r"(?i)(authorization\\?[\"']?\s{0,3}[=:]\s{0,3}\\?[\"']?)(?:\w{1,20}\s+)?[^\s\"',]+"), r"\1[REDACTED]"),
+    (re.compile(r"://[^\s/:@]{0,64}:[^\s/]{1,256}@"), "://[REDACTED]@"),
+    (re.compile(r"(?i)(authorization\\?[\"']?\s{0,3}[=:]\s{0,3}\[?\s{0,3}\\?[\"']?)(?:\w{1,20}\s+)?[^\s\"',]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(cookie\\?[\"']?\s{0,3}[=:]\s{0,3})[^\"'\n]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)bearer\s+[\w.~+/=-]+"), "Bearer [REDACTED]"),
-    (re.compile(r"""(?ix)((?:password|passwd|pwd|secret|token|api[_-]?key)\w{0,30}\\?["']?\s{0,3}(?:=~|!=|!~|[=:])\s{0,3})
+    (re.compile(r"""(?ix)((?:password|passwd|pwd|secret|token|api[_-]?key)\w{0,30}\\?["']?\s{0,3}(?:=~|!=|!~|[=:])\s{0,3}\[?\s{0,3})
                     (?:"(?:\\.|[^"\\])*|\\"[^"\\]*|'[^']*|[^\s"',;&]+)"""), r"\1[REDACTED]"),
     (re.compile(r"\b(?:gh[pousr]_|github_pat_|glpat-|glc_|glsa_|xox[a-z]-|sk[-_]|AIza)[\w-]{16,}"
                 r"|\beyJ[\w-]{1,2000}\.[\w-]{1,4000}\.[\w-]*"), "[TOKEN]"),

@@ -30,6 +30,7 @@ def log_stream(*msgs):
     'up{token=~"HIDE"}', 'password="two HIDE words"', r'{\"api_key\": \"HIDE\"}', "Authorization: Basic HIDE",
     "postgres://app:HIDE@db/x", "HIDE@example.com", "ghp_HIDE0123456789abcdef", "eyJHIDE.eyJhIjoxfQ.sig",
     "AKIAHIDE567890123456", "pwd=HIDE", r'"password":"ab\"HIDE"', "glc_HIDE0123456789abcdef", "sk_live_HIDE0123456789abcdef",
+    '{"Authorization":["Basic HIDE"]}', "map[Authorization:[Basic HIDE]]", '{"X-Api-Key":["HIDE"]}', "postgres://app:p@HIDE@db/x",
 ])
 def test_redact(text):
     out = server.redact(f"before {text} after")
@@ -190,6 +191,31 @@ def test_oversized_response_is_refused(monkeypatch):
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"status": "success"})), **kw))
     with pytest.raises(ToolError, match="too large"):
         call("query_metrics", promql="up")
+
+
+def reply_with(monkeypatch, stream):
+    """Prometheus answers with this body."""
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=stream)), **kw))
+
+
+def test_timeout_covers_the_whole_response(monkeypatch):
+    async def trickle():  # each chunk arrives quickly, so a per-read timeout never fires
+        for _ in range(100):
+            yield b" "
+            await asyncio.sleep(0.05)
+    reply_with(monkeypatch, trickle())
+    monkeypatch.setattr(backends, "TIMEOUT", 0.2)
+    with pytest.raises(ToolError, match="Prometheus timed out"):
+        call("list_services")
+
+
+@pytest.mark.parametrize("body", [[1], {"status": "success"}, {"status": "success", "data": {"result": None}}])
+def test_malformed_backend_replies_are_explained(monkeypatch, body):
+    reply_with(monkeypatch, json.dumps(body).encode())
+    with pytest.raises(ToolError, match="Prometheus returned"):
+        call("list_services")
 
 
 def test_window_is_capped():
