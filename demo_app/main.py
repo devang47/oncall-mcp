@@ -36,7 +36,7 @@ app = FastAPI()
 
 @app.middleware("http")
 async def record_metrics(request: Request, call_next):
-    if request.url.path == "/metrics":
+    if request.url.path in ("/metrics", "/chaos"):  # an investigator shouldn't see the fault injector in the metrics
         return await call_next(request)
     start = time.perf_counter()
     response = await call_next(request)

@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: uv run pytest -q
+      - run: docker build -t oncall-mcp .
+      - run: docker build -f deploy/demo.Dockerfile -t oncall-demo .
+
+  live:  # the real stack: inject an incident, then check the tools find it
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: docker compose up -d --build
+      - run: uv run python tests/live_check.py
+      - if: failure()
+        run: docker compose logs --tail 50
+
+  deploy:  # off until you set the repo variable FLY_DEPLOY=true and the secret FLY_API_TOKEN
+    if: github.ref == 'refs/heads/main' && vars.FLY_DEPLOY == 'true'
+    needs: [test, live]
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1  # 1.6; pinned because it handles the deploy token
+      - run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

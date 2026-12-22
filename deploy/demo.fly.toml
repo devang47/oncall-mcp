@@ -1,0 +1,14 @@
+# The demo workload. No [http_service]: /chaos must never be reachable from the internet.
+app = "oncall-demo"
+primary_region = "iad"
+
+[build]
+  dockerfile = "demo.Dockerfile"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+# The default gives up after 10 failed restarts, and nothing would ever wake this machine again.
+[[restart]]
+  policy = "always"

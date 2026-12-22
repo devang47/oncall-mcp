@@ -1,81 +1,101 @@
 # oncall-mcp
 
-An [MCP](https://modelcontextprotocol.io) server that lets AI assistants (Claude, Cursor, …) **investigate production incidents**. It queries Prometheus metrics and Loki logs, correlates them, and returns compact evidence the model can reason over.
+[![CI](https://github.com/devang47/oncall-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/devang47/oncall-mcp/actions/workflows/ci.yml)
 
-> Ask *"what's wrong with demo-app?"* → the assistant calls `explain_incident` → it sees the 5xx rate jumped to 33% at 10:42 UTC, led by `db connection pool exhausted` → it checks the runbook and suggests a fix.
+An [MCP](https://modelcontextprotocol.io) server that lets AI assistants **investigate production incidents**. It queries Prometheus metrics and Loki logs, correlates them, and returns compact evidence the model can reason over. Run it locally over stdio, or host it behind GitHub sign-in.
+
+![Claude investigating an injected incident](docs/demo.gif)
+
+*A real Claude Code session, with the waits sped up. The incident is injected into the demo app; Claude isn't told that.*
 
 ```
-Claude Code / Claude Desktop
-        │  MCP (stdio today, Streamable HTTP + OAuth next)
-        ▼
-   oncall-mcp ──PromQL──► Prometheus ◄── scrape ── demo-app ── stdout ──► Alloy ──► Loki
-              ──LogQL───► Loki                                                       ▲
-                                                           Grafana (dashboards) ─────┘
+ Claude, Cursor, …
+      │  stdio, or Streamable HTTP + OAuth
+      ▼
+  oncall-mcp ──PromQL──► Prometheus ◄── metrics ── demo-app
+             ──LogQL───► Loki ◄── Alloy ◄── logs ─────┘
 ```
 
 ## What it exposes
 
 | Primitive | Name | What it does |
 |---|---|---|
-| Tool | `list_services` | Services Prometheus scrapes and whether they're up |
-| Tool | `query_metrics(promql, minutes)` | PromQL range query, summarized per series (start / now / min / max / trend) |
-| Tool | `tail_errors(service, minutes, limit)` | Error logs grouped by message, most frequent first, with secrets redacted |
-| Tool | `explain_incident(service, minutes)` | Error rate, p95 latency, when errors first crossed 5%, and top error messages |
-| Resource | `runbook://{service}` | Markdown runbook for a service |
+| Tool | `list_services` | Services Prometheus scrapes, with instances up and down |
+| Tool | `explain_incident(service, minutes)` | Error rate, p95 latency, each period above 5% errors, and the top error messages |
+| Tool | `tail_errors(service, minutes, limit)` | Error logs grouped by message, most frequent first |
+| Tool | `query_metrics(promql, minutes)` | Any PromQL range query, summarized per series |
+| Tool | `get_runbook(service)` | The team's runbook: known failures and their fixes |
+| Resource | `runbook://{service}` | The same runbook, for clients that attach resources |
 | Prompt | `incident_report` | Investigates a service and drafts a postmortem |
 
-**Design choice:** `explain_incident` returns *evidence, not a diagnosis*. The server never calls an LLM itself. That keeps it deterministic, testable and free to run, and the host's model does the reasoning.
+`explain_incident` returns *evidence, not a diagnosis*. The server never calls an LLM, which keeps it deterministic, testable and free to run. The [design notes](docs/design.md) explain this and the other decisions.
 
 ## Quick start
 
-Requirements: Docker and [uv](https://docs.astral.sh/uv/).
+You need Docker and [uv](https://docs.astral.sh/uv/).
 
 ```bash
+git clone https://github.com/devang47/oncall-mcp && cd oncall-mcp
+
 # 1. Start the demo stack: demo-app, load generator, Prometheus, Loki, Alloy, Grafana
 docker compose up -d --build
 
-# 2. Break something (errors for 5 minutes; also: mode=latency, mode=off)
-curl -X POST 'localhost:8000/chaos?mode=errors&seconds=300'
-
-# 3. Connect the server to Claude Code
+# 2. Connect the server to Claude Code
 claude mcp add oncall -- uv run --directory "$PWD" python server.py
+
+# 3. After a few minutes of healthy traffic, break something (also: mode=latency, mode=off)
+curl -X POST 'localhost:8000/chaos?mode=errors&seconds=300'
 ```
 
-Then ask Claude: *"Something is wrong in production. Investigate."*
+Then ask: *"Something is wrong in production. Investigate."*
 
-Other places to look:
-- **Grafana:** http://localhost:3000 → Explore. Prometheus and Loki are already set up.
-- **MCP Inspector:** `npx @modelcontextprotocol/inspector uv run python server.py`
+The same incident in Grafana, at http://localhost:3000/d/demo-app:
 
-Configuration comes from environment variables: `PROM_URL` (default `http://localhost:9090`) and `LOKI_URL` (default `http://localhost:3100`).
+![Grafana dashboard showing the error spike](docs/dashboard.png)
+
+To use your own Prometheus and Loki, set `PROM_URL` and `LOKI_URL`, plus `PROM_AUTH` and `LOKI_AUTH` as `user:token` if they need a login. `explain_incident` expects the metric names listed at the top of [server.py](server.py), scraped every 30 seconds or faster, and logs as JSON with `level` and `msg` fields and a `service` label.
+
+## Host it
+
+[remote.py](remote.py) serves the same tools at `/mcp` over Streamable HTTP. [deploy/README.md](deploy/README.md) covers Fly.io and Grafana Cloud step by step.
+
+| Variable | Value |
+|---|---|
+| `BASE_URL` | Public URL of the server, for example `https://oncall-mcp.fly.dev` |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From a GitHub OAuth app whose callback is `<BASE_URL>/auth/callback` |
+| `ALLOWED_GITHUB_USERS` | Comma-separated GitHub logins that may use the server |
+
+It refuses to start if any of these is missing.
 
 ## Security
 
-- **Read-only.** Every tool is annotated `readOnlyHint`, and none of them write.
-- **Query budgets:** a window of 6h at most, a 10s timeout (also enforced inside Prometheus), at most 20 series, and at most 1000 log lines.
-- **Injection-safe service names:** they are validated against `^[A-Za-z0-9_.-]{1,64}$` before being put into PromQL or LogQL.
-- **Logs are untrusted input.** Log text can carry prompt injection, so every log-bearing response is labelled as untrusted data, and the server instructions tell the model not to follow it.
-- **Secret redaction:** bearer tokens, `password=`/`token=`/`api_key=` values, AWS keys and emails are masked before anything reaches the model.
+- **Read-only.** No tool can change anything.
+- **Signing in isn't enough.** GitHub proves who you are, and an allowlist decides whether you get in. It is checked on every request, so a removed user's existing token stops working once the server restarts with the new list.
+- **Sign-in codes only go to known clients.** Callbacks are limited to localhost, Claude and Cursor.
+- **Bounded queries.** Windows of up to 6 hours, a 10-second timeout, and at most 20 series, 1,000 log lines and 5 MB per response, plus a rate limit per user.
+- **Logs are untrusted input.** Log text can carry prompt injection, so it is labelled as data, and the server's instructions tell the model not to follow it. That lowers the risk but can't remove it, which is one more reason the tools are read-only.
+- **Secrets are masked** in log messages and in the audit log: tokens, passwords, credentials in URLs, AWS keys and emails. This is pattern matching, so treat it as a safety net.
+- **Audit log.** One JSON line per tool call: who, what, how long, and whether it worked.
 
 ## Tests
 
 ```bash
-uv run pytest
+uv run pytest                      # tools, plus the full OAuth flow with GitHub faked
+uv run python tests/live_check.py  # against the running stack: inject errors, expect them to be found
 ```
 
-The tests run every tool through an in-memory MCP client, with Prometheus and Loki faked. They cover grouping, redaction, incident evidence, rejection of injected service names, and the query-window cap.
+CI runs both, and builds the images.
 
-## Roadmap
+## Limits
 
-- [x] **Phase 0:** demo stack with chaos injection
-- [x] **Phase 1:** local MCP server (tools, resource, prompt) and tests
-- [ ] **Phase 2:** Streamable HTTP transport, deployed on Fly.io with a Grafana Cloud backend
-- [ ] **Phase 3:** OAuth 2.1 (GitHub) with a username allowlist
-- [ ] **Phase 4:** CI/CD, demo GIF, write-up
+- `explain_incident` assumes one naming convention for metrics, not one per service.
+- The rate limit is kept in memory, so it applies per machine.
+- The allowlist matches GitHub logins, which GitHub can reassign after a rename.
 
 ## Troubleshooting
 
-**macOS: containers hang with no logs.** If the repo lives under `~/Documents`, `~/Desktop` or `~/Downloads`, macOS may block Docker or OrbStack from reading the bind-mounted configs. Grant access in *System Settings → Privacy & Security → Files and Folders*, or clone the repo somewhere else, such as `~/code`.
+- **macOS: containers hang with no logs.** If the repo is under `~/Documents`, `~/Desktop` or `~/Downloads`, macOS may block Docker or OrbStack from reading the config files. Allow it in *System Settings → Privacy & Security → Files and Folders*.
+- **Port 3000 is taken.** Use `GRAFANA_PORT=3001 docker compose up -d`.
 
 ## License
 
