@@ -1,0 +1,32 @@
+// Push demo-app's metrics and logs to Grafana Cloud, with the same labels as the local stack.
+prometheus.scrape "demo" {
+  targets         = [{"__address__" = "127.0.0.1:8000", "instance" = "demo-app"}]
+  job_name        = "demo-app"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("PROM_PUSH_URL")
+    basic_auth {
+      username = sys.env("PROM_PUSH_USER")
+      password = sys.env("GRAFANA_PUSH_TOKEN")
+    }
+  }
+}
+
+loki.source.file "demo" {
+  targets    = [{"__path__" = "/tmp/demo-app.log", "service" = "demo-app"}]
+  forward_to = [loki.write.cloud.receiver]
+}
+
+loki.write "cloud" {
+  endpoint {
+    url = sys.env("LOKI_PUSH_URL")
+    basic_auth {
+      username = sys.env("LOKI_PUSH_USER")
+      password = sys.env("GRAFANA_PUSH_TOKEN")
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # demo-app runbook
 
-**What it does:** serves `GET /api/orders`. Dependencies (simulated): a Postgres pool (max 20 connections) and `payments-api`.
+**What it does:** serves `GET /api/orders`. Dependencies: a Postgres pool (max 20 connections) and `payments-api`.
 
 **SLO:** error rate < 1%, p95 latency < 300 ms.
 
@@ -15,6 +15,3 @@
 
 ## Escalation
 Page the owning team if the error rate stays above 5% for 10 minutes.
-
-## Demo note
-Incidents here are injected with `POST /chaos?mode=errors|latency|off&seconds=N`.
