@@ -1,6 +1,7 @@
 # oncall-mcp
 
 [![CI](https://github.com/devang47/oncall-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/devang47/oncall-mcp/actions/workflows/ci.yml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/devang47-oncall-mcp-uwpafn?v=b4e904d441ee2a3b90be5275a211496a)](https://m8ven.ai/mcp/devang47-oncall-mcp-uwpafn?s=readme)
 
 An [MCP](https://modelcontextprotocol.io) server that lets AI assistants **investigate production incidents**. It queries Prometheus metrics and Loki logs, correlates them, and returns compact evidence the model can reason over. Run it locally over stdio, or host it behind GitHub sign-in.
 
