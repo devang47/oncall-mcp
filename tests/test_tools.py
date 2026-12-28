@@ -71,6 +71,29 @@ def test_summarize_trend_and_nan():
     assert server.summarize({"metric": {}, "values": [[1, "NaN"]]}) is None
 
 
+def test_every_tool_declares_all_four_hints():
+    async def go():
+        async with Client(server.mcp) as client:
+            return await client.list_tools()
+    hints = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+    for tool in asyncio.run(go()):
+        sent = tool.model_dump(by_alias=True)["annotations"] or {}
+        assert {k: sent.get(k) for k in hints} == hints, tool.name
+
+
+def test_query_metrics_summarizes_each_series(monkeypatch):
+    async def fake_prom(query, minutes):
+        assert (query, minutes) == ("up", 5)
+        return [{"metric": {"job": "a"}, "values": [[1, "1"], [2, "4"], [3, "2"]]},
+                {"metric": {"job": "b"}, "values": [[1, "NaN"]]}]
+    monkeypatch.setattr(backends, "prom_range", fake_prom)
+    out = call("query_metrics", promql="up", minutes=5)
+    assert out["window_minutes"] == 5 and out["truncated"] is False
+    [series] = out["series"]  # a series with no usable points is dropped
+    assert series["labels"] == {"job": "a"}
+    assert (series["start"], series["now"], series["min"], series["max"]) == (1, 2, 1, 4)
+
+
 def test_tail_errors_groups_and_redacts(monkeypatch):
     async def fake_loki(query, minutes, limit):
         assert 'service="demo-app"' in query
